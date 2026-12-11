@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Floating Translator</string>
+    <string name="accessibility_service_description">স্ক্রিনের টেক্সট পড়ে অনুবাদ করার জন্য অ্যাক্সেসিবিলিটি সার্ভিস প্রয়োজন।</string>
+</resources>
