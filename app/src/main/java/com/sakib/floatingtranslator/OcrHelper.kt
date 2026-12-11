@@ -51,6 +51,11 @@ object OcrHelper {
             return
         }
 
+        if (text.isBlank()) {
+            onTranslated(text)
+            return
+        }
+
         if (src == tgt) {
             onTranslated(text)
             return
@@ -62,8 +67,7 @@ object OcrHelper {
             .build()
 
         val translator = Translation.getClient(options)
-        val conditions = DownloadConditions.Builder()
-            .build()
+        val conditions = DownloadConditions.Builder().build()
 
         translator.downloadModelIfNeeded(conditions)
             .addOnSuccessListener {
@@ -84,7 +88,28 @@ object OcrHelper {
     }
 
     private fun mapToMlKitLanguage(code: String): String? {
-        val base = code.substringBefore("-").lowercase()
-        return TranslateLanguage.fromLanguageTag(base)
+        val clean = code.trim()
+        if (clean.isEmpty()) return null
+
+        val base = clean.substringBefore("-").substringBefore("_").lowercase()
+        return when (base) {
+            "en", "eng" -> TranslateLanguage.ENGLISH
+            "bn", "ben" -> TranslateLanguage.BENGALI
+            "hi", "hin" -> TranslateLanguage.HINDI
+            "ar", "ara" -> TranslateLanguage.ARABIC
+            "es", "spa" -> TranslateLanguage.SPANISH
+            "fr", "fra", "fre" -> TranslateLanguage.FRENCH
+            "de", "deu", "ger" -> TranslateLanguage.GERMAN
+            "ja", "jpn" -> TranslateLanguage.JAPANESE
+            "ko", "kor" -> TranslateLanguage.KOREAN
+            "zh", "zho", "chi" -> TranslateLanguage.CHINESE
+            "ur", "urd" -> TranslateLanguage.URDU
+            "ru", "rus" -> TranslateLanguage.RUSSIAN
+            "pt", "por" -> TranslateLanguage.PORTUGUESE
+            "id", "ind" -> TranslateLanguage.INDONESIAN
+            "th", "tha" -> TranslateLanguage.THAI
+            "tr", "tur" -> TranslateLanguage.TURKISH
+            else -> TranslateLanguage.fromLanguageTag(base) ?: TranslateLanguage.fromLanguageTag(clean)
+        }
     }
 }
