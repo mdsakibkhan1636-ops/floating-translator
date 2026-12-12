@@ -4,7 +4,6 @@ import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -12,7 +11,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
-import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -21,21 +19,20 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import java.util.Locale
+import kotlin.math.abs
 
-class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
+class FloatingBubbleService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var prefs: SharedPreferences
-    private lateinit var tts: TextToSpeech
-    private var isTtsReady = false
 
     private var bubbleView: View? = null
     private var popupView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var popupParams: WindowManager.LayoutParams? = null
 
-    private var lastTranslatedText: String = ""
+    private var lastSpeakableText: String = ""
+    private var lastSpeakLangCode: String = "bn"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,7 +40,7 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = getSharedPreferences("floating_translator_prefs", Context.MODE_PRIVATE)
-        tts = TextToSpeech(this, this)
+        TtsHelper.init(this)
 
         if (!prefs.getBoolean("master_enabled", true)) {
             stopSelf()
@@ -105,10 +102,11 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                     moved = false
                     true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                    if (abs(dx) > 10 || abs(dy) > 10) {
                         moved = true
                     }
                     params.x = (initialX + dx).coerceAtLeast(0)
@@ -116,15 +114,18 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
                     windowManager.updateViewLayout(bubble, params)
                     true
                 }
+
                 MotionEvent.ACTION_UP -> {
+                    val dropX = params.x + (bubble.width / 2)
+                    val dropY = params.y + (bubble.height / 2)
                     if (!moved) {
-                        handleBubbleAction()
+                        handleBubbleAction(dropX, dropY)
                     } else {
-                        // Dragged to a spot -> trigger quick inspect/translate at dropped position
-                        handleBubbleAction()
+                        handleBubbleAction(dropX, dropY)
                     }
                     true
                 }
+
                 else -> false
             }
         }
@@ -134,36 +135,69 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         windowManager.addView(bubble, params)
     }
 
-    private fun handleBubbleAction() {
+    private fun handleBubbleAction(targetX: Int, targetY: Int) {
         if (!prefs.getBoolean("master_enabled", true)) {
             stopSelf()
             return
         }
 
-        val clipText = getClipboardText().trim()
         val sourceCode = prefs.getString("source_lang_code", "en") ?: "en"
         val targetCode = prefs.getString("target_lang_code", "bn") ?: "bn"
         val textEnabled = prefs.getBoolean("text_enabled", true)
-        val voiceEnabled = prefs.getBoolean("voice_enabled", true)
 
-        val baseText = if (clipText.isNotBlank()) {
-            clipText
+        val screenText = ScreenReaderService.instance?.extractTextAtPoint(targetX, targetY)?.trim().orEmpty()
+        val clipText = getClipboardText().trim()
+
+        val rawText = when {
+            screenText.isNotEmpty() -> screenText
+            clipText.isNotEmpty() -> clipText
+            else -> ""
+        }
+
+        if (rawText.isBlank()) {
+            val guideText = "Drag the bubble onto any text or copy text first ($sourceCode -> $targetCode)."
+            lastSpeakableText = ""
+            showResultBarPopup(guideText)
+            return
+        }
+
+        val initialDisplay = if (textEnabled) {
+            "[$sourceCode -> $targetCode]\n$rawText\n\nTranslating..."
         } else {
-            "Copy any text or image text, then tap 🔍 to translate & speak ($sourceCode → $targetCode)."
+            "$rawText\n\nTranslating..."
         }
+        showResultBarPopup(initialDisplay)
 
-        val displayText = if (textEnabled) {
-            "[$sourceCode → $targetCode]\n$baseText"
-        } else {
-            baseText
-        }
+        OcrHelper.translateText(
+            text = rawText,
+            sourceCode = sourceCode,
+            targetCode = targetCode,
+            onTranslated = { translated ->
+                val finalSpeakText = translated.trim().ifEmpty { rawText }
+                lastSpeakableText = finalSpeakText
+                lastSpeakLangCode = targetCode
 
-        lastTranslatedText = baseText
-        showResultBarPopup(displayText)
+                val finalDisplay = if (textEnabled) {
+                    "[$sourceCode -> $targetCode]\nOriginal: $rawText\n\nTranslated: $finalSpeakText"
+                } else {
+                    finalSpeakText
+                }
+                showResultBarPopup(finalDisplay)
+                TtsHelper.speakIfAutoEnabled(this, finalSpeakText, targetCode)
+            },
+            onError = { _ ->
+                lastSpeakableText = rawText
+                lastSpeakLangCode = sourceCode
 
-        if (voiceEnabled && isTtsReady && baseText.isNotBlank()) {
-            speakText(baseText, targetCode)
-        }
+                val fallbackDisplay = if (textEnabled) {
+                    "[$sourceCode -> $targetCode]\n$rawText"
+                } else {
+                    rawText
+                }
+                showResultBarPopup(fallbackDisplay)
+                TtsHelper.speakIfAutoEnabled(this, rawText, sourceCode)
+            }
+        )
     }
 
     private fun showResultBarPopup(content: String) {
@@ -203,8 +237,9 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             setBackgroundColor(Color.parseColor("#2563EB"))
             setTextColor(Color.WHITE)
             setOnClickListener {
+                val textToCopy = if (lastSpeakableText.isNotBlank()) lastSpeakableText else content
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("HiDictionary", lastTranslatedText))
+                cm.setPrimaryClip(ClipData.newPlainText("HiDictionary", textToCopy))
                 Toast.makeText(this@FloatingBubbleService, "Copied", Toast.LENGTH_SHORT).show()
             }
         }
@@ -215,8 +250,11 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
             setBackgroundColor(Color.parseColor("#059669"))
             setTextColor(Color.WHITE)
             setOnClickListener {
-                val targetCode = prefs.getString("target_lang_code", "bn") ?: "bn"
-                speakText(lastTranslatedText, targetCode)
+                val textToSpeak = if (lastSpeakableText.isNotBlank()) lastSpeakableText else content
+                val langToUse = if (lastSpeakableText.isNotBlank()) lastSpeakLangCode else {
+                    prefs.getString("target_lang_code", "bn") ?: "bn"
+                }
+                TtsHelper.speak(this@FloatingBubbleService, textToSpeak, langToUse)
             }
         }
 
@@ -255,13 +293,6 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         windowManager.addView(card, params)
     }
 
-    private fun speakText(text: String, langCode: String) {
-        if (!isTtsReady || text.isBlank()) return
-        val baseLang = langCode.substringBefore("-").lowercase(Locale.ROOT)
-        tts.language = Locale(baseLang)
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bubble_tts")
-    }
-
     private fun getClipboardText(): String {
         return try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -294,19 +325,10 @@ class FloatingBubbleService : Service(), TextToSpeech.OnInitListener {
         bubbleParams = null
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            isTtsReady = true
-        }
-    }
-
     override fun onDestroy() {
         removePopup()
         removeBubble()
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
+        TtsHelper.stop()
         super.onDestroy()
     }
 }
