@@ -18,6 +18,7 @@ object TtsHelper {
 
     private var tts: TextToSpeech? = null
     private var isInitialized = false
+    private var pendingSpeak: Triple<String, String, VoiceType>? = null
 
     fun isAutoSpeakEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -46,8 +47,17 @@ object TtsHelper {
 
     fun init(context: Context) {
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
+        val appContext = context.applicationContext
+        tts = TextToSpeech(appContext) { status ->
             isInitialized = (status == TextToSpeech.SUCCESS)
+            if (isInitialized) {
+                pendingSpeak?.let { (text, lang, voice) ->
+                    pendingSpeak = null
+                    performSpeak(text, lang, voice)
+                }
+            } else {
+                pendingSpeak = null
+            }
         }
     }
 
@@ -67,29 +77,46 @@ object TtsHelper {
         languageCode: String = "bn",
         voiceType: VoiceType = getVoiceType(context)
     ) {
-        if (text.isBlank()) return
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
 
-        if (tts == null || !isInitialized) {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    isInitialized = true
-                    performSpeak(text, languageCode, voiceType)
-                }
+        if (tts == null) {
+            isInitialized = false
+            pendingSpeak = Triple(cleanText, languageCode, voiceType)
+            init(context)
+            return
+        }
+
+        if (!isInitialized) {
+            pendingSpeak = Triple(cleanText, languageCode, voiceType)
+            return
+        }
+
+        performSpeak(cleanText, languageCode, voiceType)
+    }
+
+    private fun resolveLocale(languageCode: String): Locale {
+        val base = languageCode.trim()
+            .substringBefore("-")
+            .substringBefore("_")
+            .lowercase(Locale.ROOT)
+
+        return when (base) {
+            "bn", "ben" -> Locale("bn", "BD")
+            "en", "eng" -> Locale.US
+            "hi", "hin" -> Locale("hi", "IN")
+            "ar", "ara" -> Locale("ar")
+            else -> if (languageCode.isNotBlank()) {
+                Locale.forLanguageTag(languageCode)
+            } else {
+                Locale.US
             }
-        } else {
-            performSpeak(text, languageCode, voiceType)
         }
     }
 
     private fun performSpeak(text: String, languageCode: String, voiceType: VoiceType) {
         val engine = tts ?: return
-        val locale = when (languageCode.lowercase()) {
-            "bn" -> Locale("bn", "BD")
-            "en" -> Locale.US
-            "hi" -> Locale("hi", "IN")
-            "ar" -> Locale("ar")
-            else -> Locale.forLanguageTag(languageCode)
-        }
+        val locale = resolveLocale(languageCode)
 
         val result = engine.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -116,12 +143,20 @@ object TtsHelper {
     }
 
     fun stop() {
-        tts?.stop()
+        pendingSpeak = null
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
     }
 
     fun shutdown() {
-        tts?.stop()
-        tts?.shutdown()
+        pendingSpeak = null
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
         tts = null
         isInitialized = false
     }
