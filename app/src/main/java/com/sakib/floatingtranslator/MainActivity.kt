@@ -10,7 +10,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
@@ -32,11 +31,9 @@ data class LanguageOption(
     val ttsLocale: Locale
 )
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
-    private lateinit var tts: TextToSpeech
-    private var isTtsReady = false
 
     private val flagMap = mapOf(
         "bn" to "🇧🇩",
@@ -110,8 +107,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val result = mutableListOf<LanguageOption>()
 
         val locales = Locale.getAvailableLocales()
-            .filter { locale ->
-                locale.language.isNotBlank() && locale.language.length in 2..3
+            .filter {
+                it.language.isNotBlank() && it.language.length in 2..3
             }
             .sortedBy { locale ->
                 val langName = locale.getDisplayLanguage(Locale.ENGLISH)
@@ -130,7 +127,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val flag = flagMap[langCode] ?: "🌐"
 
             val fullName = if (countryName.isNotBlank()) {
-                "$flag $langName — $countryName"
+                "$flag $langName - $countryName"
             } else {
                 "$flag $langName"
             }
@@ -163,7 +160,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
 
         prefs = getSharedPreferences("floating_translator_prefs", Context.MODE_PRIVATE)
-        tts = TextToSpeech(this, this)
+        TtsHelper.init(this)
 
         val scrollView = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0F172A"))
@@ -224,12 +221,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             } else {
                 stopBubbleService()
-                if (::tts.isInitialized) {
-                    tts.stop()
-                }
+                TtsHelper.stop()
                 Toast.makeText(this, "Floating Translator OFF", Toast.LENGTH_SHORT).show()
             }
         }
+
         root.addView(masterSwitch)
         root.addView(spacer(20))
 
@@ -241,9 +237,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setPadding(24, 20, 24, 20)
             setBackgroundColor(Color.parseColor("#1E293B"))
         }
+
         textSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("text_enabled", isChecked).apply()
         }
+
         root.addView(textSwitch)
         root.addView(spacer(14))
 
@@ -251,17 +249,77 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text = "Auto Read Aloud / Voice (ON / OFF)"
             textSize = 15f
             setTextColor(Color.parseColor("#E2E8F0"))
-            isChecked = prefs.getBoolean("voice_enabled", true)
+            isChecked = TtsHelper.isAutoSpeakEnabled(this@MainActivity)
             setPadding(24, 20, 24, 20)
             setBackgroundColor(Color.parseColor("#1E293B"))
         }
+
         voiceSwitch.setOnCheckedChangeListener { _, isChecked ->
+            TtsHelper.setAutoSpeakEnabled(this@MainActivity, isChecked)
             prefs.edit().putBoolean("voice_enabled", isChecked).apply()
-            if (!isChecked && ::tts.isInitialized) {
-                tts.stop()
+            if (!isChecked) {
+                TtsHelper.stop()
             }
         }
+
         root.addView(voiceSwitch)
+        root.addView(spacer(16))
+
+        root.addView(sectionLabel("Voice Profile (Female / Male / Child)"))
+        val voiceLabels = listOf(
+            "👩 Female Voice",
+            "👨 Male Voice",
+            "🧒 Child Voice"
+        )
+        val voiceSpinner = Spinner(this).apply {
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            setPadding(20, 20, 20, 20)
+        }
+        val voiceAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            voiceLabels
+        )
+        voiceSpinner.adapter = voiceAdapter
+        val initialVoiceIndex = when (TtsHelper.getVoiceType(this)) {
+            TtsHelper.VoiceType.FEMALE -> 0
+            TtsHelper.VoiceType.MALE -> 1
+            TtsHelper.VoiceType.CHILD -> 2
+        }
+        voiceSpinner.setSelection(initialVoiceIndex)
+
+        var voiceSpinnerInitialized = false
+        voiceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?,
+                view: View?,
+                pos: Int,
+                id: Long
+            ) {
+                val selectedType = when (pos) {
+                    1 -> TtsHelper.VoiceType.MALE
+                    2 -> TtsHelper.VoiceType.CHILD
+                    else -> TtsHelper.VoiceType.FEMALE
+                }
+                TtsHelper.setVoiceType(this@MainActivity, selectedType)
+
+                if (!voiceSpinnerInitialized) {
+                    voiceSpinnerInitialized = true
+                    return
+                }
+
+                val sampleText = when (selectedType) {
+                    TtsHelper.VoiceType.FEMALE -> "Female voice selected"
+                    TtsHelper.VoiceType.MALE -> "Male voice selected"
+                    TtsHelper.VoiceType.CHILD -> "Child voice selected"
+                }
+                TtsHelper.speak(this@MainActivity, sampleText, "en", selectedType)
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        root.addView(voiceSpinner)
         root.addView(spacer(24))
 
         root.addView(sectionLabel("Translate From (Source Language)"))
@@ -269,11 +327,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setBackgroundColor(Color.parseColor("#1E293B"))
             setPadding(20, 20, 20, 20)
         }
+
         val adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             languages.map { it.label }
         )
+
         fromSpinner.adapter = adapter
         val savedSourceIndex = prefs.getInt("source_lang_index", 0).coerceIn(0, languages.lastIndex)
         fromSpinner.setSelection(savedSourceIndex)
@@ -284,14 +344,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 pos: Int,
                 id: Long
             ) {
-                prefs.edit()
-                    .putInt("source_lang_index", pos)
-                    .putString("source_lang_code", languages[pos].code)
-                    .apply()
+                prefs.edit().apply {
+                    putInt("source_lang_index", pos)
+                    putString("source_lang_code", languages[pos].code)
+                    apply()
+                }
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
+
         root.addView(fromSpinner)
         root.addView(spacer(16))
 
@@ -300,6 +362,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setBackgroundColor(Color.parseColor("#1E293B"))
             setPadding(20, 20, 20, 20)
         }
+
         toSpinner.adapter = adapter
         val defaultTarget = if (languages.size > 1) 1 else 0
         val savedTargetIndex = prefs.getInt("target_lang_index", defaultTarget).coerceIn(0, languages.lastIndex)
@@ -311,14 +374,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 pos: Int,
                 id: Long
             ) {
-                prefs.edit()
-                    .putInt("target_lang_index", pos)
-                    .putString("target_lang_code", languages[pos].code)
-                    .apply()
+                prefs.edit().apply {
+                    putInt("target_lang_index", pos)
+                    putString("target_lang_code", languages[pos].code)
+                    apply()
+                }
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
+
         root.addView(toSpinner)
         root.addView(spacer(24))
 
@@ -331,8 +396,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setPadding(24, 24, 24, 24)
             minLines = 3
         }
+
         root.addView(sampleInput)
-        root.addView(spacer(14))
+        root.addView(spacer(16))
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -362,10 +428,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         speakBtn.setOnClickListener {
             val textToSpeak = sampleInput.text.toString()
-            if (textToSpeak.isNotBlank() && isTtsReady) {
+            if (textToSpeak.isNotBlank()) {
                 val targetLang = languages[toSpinner.selectedItemPosition]
-                tts.language = targetLang.ttsLocale
-                tts.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "test_utterance")
+                TtsHelper.speak(this, textToSpeak, targetLang.code)
             } else {
                 Toast.makeText(this, "Enter text first", Toast.LENGTH_SHORT).show()
             }
@@ -377,9 +442,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setTextColor(Color.WHITE)
         }
         stopBtn.setOnClickListener {
-            if (::tts.isInitialized) {
-                tts.stop()
-            }
+            TtsHelper.stop()
         }
 
         actionRow.addView(
@@ -396,6 +459,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             stopBtn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
+
         root.addView(actionRow)
         root.addView(spacer(24))
 
@@ -464,17 +528,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            isTtsReady = true
-        }
-    }
-
     override fun onDestroy() {
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
+        TtsHelper.stop()
         super.onDestroy()
     }
 }
