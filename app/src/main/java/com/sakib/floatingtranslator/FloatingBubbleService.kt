@@ -64,20 +64,21 @@ class FloatingBubbleService : Service() {
         if (bubbleView != null) return
 
         val bubble = TextView(this).apply {
-            text = "🔍"
-            textSize = 22f
+            text = "T"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2563EB"))
+                setColor(Color.parseColor("#1D4ED8"))
                 setStroke(4, Color.WHITE)
             }
         }
 
         val params = WindowManager.LayoutParams(
-            136,
-            136,
+            124,
+            124,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -119,11 +120,7 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_UP -> {
                     val dropX = params.x + (bubble.width / 2)
                     val dropY = params.y + (bubble.height / 2)
-                    if (!moved) {
-                        handleBubbleAction(dropX, dropY)
-                    } else {
-                        handleBubbleAction(dropX, dropY)
-                    }
+                    handleBubbleAction(dropX, dropY, params.x, params.y)
                     true
                 }
 
@@ -136,7 +133,7 @@ class FloatingBubbleService : Service() {
         windowManager.addView(bubble, params)
     }
 
-    private fun handleBubbleAction(targetX: Int, targetY: Int) {
+    private fun handleBubbleAction(targetX: Int, targetY: Int, anchorX: Int, anchorY: Int) {
         if (!prefs.getBoolean("master_enabled", true)) {
             stopSelf()
             return
@@ -156,18 +153,15 @@ class FloatingBubbleService : Service() {
         }
 
         if (rawText.isBlank()) {
-            val guideText = "Drag the bubble onto any text or copy text first ($sourceCode -> $targetCode)."
             lastSpeakableText = ""
-            showResultBarPopup(guideText)
+            showFloatingTranslationCard(
+                headerText = "$sourceCode -> $targetCode",
+                bodyText = "লেখার ওপর বাবল ছেড়ে দিন অথবা লেখা কপি করুন",
+                anchorX = anchorX,
+                anchorY = anchorY
+            )
             return
         }
-
-        val initialDisplay = if (textEnabled) {
-            "[$sourceCode -> $targetCode]\n$rawText\n\nTranslating..."
-        } else {
-            "$rawText\n\nTranslating..."
-        }
-        showResultBarPopup(initialDisplay)
 
         OcrHelper.translateText(
             text = rawText,
@@ -178,54 +172,65 @@ class FloatingBubbleService : Service() {
                 lastSpeakableText = finalSpeakText
                 lastSpeakLangCode = targetCode
 
-                val finalDisplay = if (textEnabled) {
-                    "[$sourceCode -> $targetCode]\nOriginal: $rawText\n\nTranslated: $finalSpeakText"
+                val cardBody = if (textEnabled) {
+                    "$rawText\n\n$finalSpeakText"
                 } else {
                     finalSpeakText
                 }
-                showResultBarPopup(finalDisplay)
+
+                showFloatingTranslationCard(
+                    headerText = "$sourceCode -> $targetCode",
+                    bodyText = cardBody,
+                    anchorX = anchorX,
+                    anchorY = anchorY
+                )
                 TtsHelper.speakIfAutoEnabled(this, finalSpeakText, targetCode)
             },
             onError = { _ ->
                 lastSpeakableText = rawText
                 lastSpeakLangCode = sourceCode
 
-                val fallbackDisplay = if (textEnabled) {
-                    "[$sourceCode -> $targetCode]\n$rawText"
-                } else {
-                    rawText
-                }
-                showResultBarPopup(fallbackDisplay)
+                showFloatingTranslationCard(
+                    headerText = "$sourceCode -> $targetCode",
+                    bodyText = rawText,
+                    anchorX = anchorX,
+                    anchorY = anchorY
+                )
                 TtsHelper.speakIfAutoEnabled(this, rawText, sourceCode)
             }
         )
     }
 
-    private fun showResultBarPopup(content: String) {
+    private fun showFloatingTranslationCard(
+        headerText: String,
+        bodyText: String,
+        anchorX: Int,
+        anchorY: Int
+    ) {
         removePopup()
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 20, 24, 20)
+            setPadding(24, 18, 24, 18)
             background = GradientDrawable().apply {
                 cornerRadius = 24f
                 setColor(Color.parseColor("#0F172A"))
-                setStroke(3, Color.parseColor("#38BDF8"))
+                setStroke(2, Color.parseColor("#38BDF8"))
             }
         }
 
         val header = TextView(this).apply {
-            text = "🔍 Hi Dictionary Mini Bar"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
+            text = headerText
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#38BDF8"))
         }
 
         val body = TextView(this).apply {
-            text = content
+            text = bodyText
             textSize = 14f
             setTextColor(Color.WHITE)
-            setPadding(0, 10, 0, 14)
+            setPadding(0, 8, 0, 12)
         }
 
         val btnRow = LinearLayout(this).apply {
@@ -234,24 +239,24 @@ class FloatingBubbleService : Service() {
 
         val copyBtn = Button(this).apply {
             text = "Copy"
-            textSize = 12f
+            textSize = 11f
             setBackgroundColor(Color.parseColor("#2563EB"))
             setTextColor(Color.WHITE)
             setOnClickListener {
-                val textToCopy = if (lastSpeakableText.isNotBlank()) lastSpeakableText else content
+                val textToCopy = if (lastSpeakableText.isNotBlank()) lastSpeakableText else bodyText
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("HiDictionary", textToCopy))
+                cm.setPrimaryClip(ClipData.newPlainText("TranslatedText", textToCopy))
                 Toast.makeText(this@FloatingBubbleService, "Copied", Toast.LENGTH_SHORT).show()
             }
         }
 
         val speakBtn = Button(this).apply {
             text = "Speak"
-            textSize = 12f
+            textSize = 11f
             setBackgroundColor(Color.parseColor("#059669"))
             setTextColor(Color.WHITE)
             setOnClickListener {
-                val textToSpeak = if (lastSpeakableText.isNotBlank()) lastSpeakableText else content
+                val textToSpeak = if (lastSpeakableText.isNotBlank()) lastSpeakableText else bodyText
                 val langToUse = if (lastSpeakableText.isNotBlank()) lastSpeakLangCode else {
                     prefs.getString("target_lang_code", "bn") ?: "bn"
                 }
@@ -261,7 +266,7 @@ class FloatingBubbleService : Service() {
 
         val closeBtn = Button(this).apply {
             text = "Close"
-            textSize = 12f
+            textSize = 11f
             setBackgroundColor(Color.parseColor("#DC2626"))
             setTextColor(Color.WHITE)
             setOnClickListener {
@@ -269,24 +274,44 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        btnRow.addView(copyBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 })
-        btnRow.addView(speakBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 })
-        btnRow.addView(closeBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val btnParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ).apply {
+            setMargins(0, 0, 10, 0)
+        }
+
+        val lastBtnParams = LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        )
+
+        btnRow.addView(copyBtn, btnParams)
+        btnRow.addView(speakBtn, btnParams)
+        btnRow.addView(closeBtn, lastBtnParams)
 
         card.addView(header)
         card.addView(body)
         card.addView(btnRow)
 
+        val displayMetrics = resources.displayMetrics
+        val cardWidth = (displayMetrics.widthPixels * 0.86f).toInt().coerceAtLeast(360)
+        val maxX = (displayMetrics.widthPixels - cardWidth - 16).coerceAtLeast(16)
+        val posX = (anchorX + 136).coerceIn(16, maxX)
+        val posY = (anchorY - 20).coerceAtLeast(40)
+
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            cardWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM
-            x = 0
-            y = 120
+            gravity = Gravity.TOP or Gravity.START
+            x = posX
+            y = posY
         }
 
         popupView = card
