@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -22,6 +24,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 
@@ -34,6 +37,10 @@ data class LanguageOption(
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var masterSwitch: Switch
+    private lateinit var fromSpinner: Spinner
+    private lateinit var toSpinner: Spinner
+    private var permissionDialogShown = false
 
     private val flagMap = mapOf(
         "bn" to "🇧🇩",
@@ -163,79 +170,85 @@ class MainActivity : AppCompatActivity() {
         TtsHelper.init(this)
 
         val scrollView = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(40, 48, 40, 64)
+            setBackgroundColor(Color.parseColor("#0B1120"))
+            setPadding(36, 44, 36, 60)
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
+        val bannerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 26, 28, 26)
+            background = GradientDrawable().apply {
+                cornerRadius = 24f
+                setColor(Color.parseColor("#1D4ED8"))
+            }
+        }
+
         val titleView = TextView(this).apply {
-            text = "🔍 Hi Dictionary & Floating Translator"
+            text = "T  Hi Floating Translator"
             textSize = 22f
-            setTypeface(null, Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
         }
 
         val subtitleView = TextView(this).apply {
-            text = "Free instant screen & voice translator • ${languages.size} language/region options"
+            text = "Fast screen & text translator • ${languages.size} language options"
             textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 8, 0, 28)
+            setTextColor(Color.parseColor("#DBEAFE"))
+            setPadding(0, 6, 0, 0)
         }
 
-        root.addView(titleView)
-        root.addView(subtitleView)
+        bannerCard.addView(titleView)
+        bannerCard.addView(subtitleView)
+        root.addView(bannerCard)
+        root.addView(spacer(22))
 
-        val masterSwitch = Switch(this).apply {
-            text = "Master Floating Service (ON / OFF)"
+        masterSwitch = Switch(this).apply {
+            text = "Floating Ball Service (ON / OFF)"
             textSize = 16f
-            setTypeface(null, Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             isChecked = prefs.getBoolean("master_enabled", false)
             setPadding(24, 24, 24, 24)
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = cardDrawable("#1E293B")
         }
 
         masterSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("master_enabled", isChecked).apply()
             if (isChecked) {
-                if (!Settings.canDrawOverlays(this)) {
+                if (!hasOverlayPermission()) {
                     Toast.makeText(
                         this,
-                        "Please allow Display over other apps first",
+                        "প্রথমে Display over other apps পারমিশন দিন",
                         Toast.LENGTH_SHORT
                     ).show()
                     masterSwitch.isChecked = false
                     prefs.edit().putBoolean("master_enabled", false).apply()
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
+                    openOverlayPermissionScreen()
                 } else {
                     startBubbleService()
-                    Toast.makeText(this, "Floating Translator ON", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Floating Translator চালু হয়েছে", Toast.LENGTH_SHORT).show()
                 }
             } else {
                 stopBubbleService()
                 TtsHelper.stop()
-                Toast.makeText(this, "Floating Translator OFF", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Floating Translator বন্ধ হয়েছে", Toast.LENGTH_SHORT).show()
             }
         }
 
         root.addView(masterSwitch)
-        root.addView(spacer(20))
+        root.addView(spacer(16))
 
         val textSwitch = Switch(this).apply {
-            text = "Text Translation (ON / OFF)"
+            text = "Show Original & Translated Text"
             textSize = 15f
             setTextColor(Color.parseColor("#E2E8F0"))
             isChecked = prefs.getBoolean("text_enabled", true)
             setPadding(24, 20, 24, 20)
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = cardDrawable("#1E293B")
         }
 
         textSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -243,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(textSwitch)
-        root.addView(spacer(14))
+        root.addView(spacer(12))
 
         val voiceSwitch = Switch(this).apply {
             text = "Auto Read Aloud / Voice (ON / OFF)"
@@ -251,7 +264,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#E2E8F0"))
             isChecked = TtsHelper.isAutoSpeakEnabled(this@MainActivity)
             setPadding(24, 20, 24, 20)
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = cardDrawable("#1E293B")
         }
 
         voiceSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -263,7 +276,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(voiceSwitch)
-        root.addView(spacer(16))
+        root.addView(spacer(18))
 
         root.addView(sectionLabel("Voice Profile (Female / Male / Child)"))
         val voiceLabels = listOf(
@@ -271,10 +284,12 @@ class MainActivity : AppCompatActivity() {
             "👨 Male Voice",
             "🧒 Child Voice"
         )
+
         val voiceSpinner = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = cardDrawable("#1E293B")
             setPadding(20, 20, 20, 20)
         }
+
         val voiceAdapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
@@ -282,9 +297,9 @@ class MainActivity : AppCompatActivity() {
         )
         voiceSpinner.adapter = voiceAdapter
         val initialVoiceIndex = when (TtsHelper.getVoiceType(this)) {
-            TtsHelper.VoiceType.FEMALE -> 0
             TtsHelper.VoiceType.MALE -> 1
             TtsHelper.VoiceType.CHILD -> 2
+            else -> 0
         }
         voiceSpinner.setSelection(initialVoiceIndex)
 
@@ -320,21 +335,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(voiceSpinner)
-        root.addView(spacer(24))
+        root.addView(spacer(20))
 
-        root.addView(sectionLabel("Translate From (Source Language)"))
-        val fromSpinner = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#1E293B"))
+        root.addView(sectionLabel("Translate From (Source)"))
+        fromSpinner = Spinner(this).apply {
+            background = cardDrawable("#1E293B")
             setPadding(20, 20, 20, 20)
         }
 
-        val adapter = ArrayAdapter(
+        val langAdapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             languages.map { it.label }
         )
 
-        fromSpinner.adapter = adapter
+        fromSpinner.adapter = langAdapter
         val savedSourceIndex = prefs.getInt("source_lang_index", 0).coerceIn(0, languages.lastIndex)
         fromSpinner.setSelection(savedSourceIndex)
         fromSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -355,15 +370,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(fromSpinner)
-        root.addView(spacer(16))
+        root.addView(spacer(12))
 
-        root.addView(sectionLabel("Translate To (Target Language)"))
-        val toSpinner = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#1E293B"))
+        val swapBtn = Button(this).apply {
+            text = "⇄  Swap Languages"
+            textSize = 13f
+            setBackgroundColor(Color.parseColor("#334155"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                val fromPos = fromSpinner.selectedItemPosition
+                val toPos = toSpinner.selectedItemPosition
+                fromSpinner.setSelection(toPos)
+                toSpinner.setSelection(fromPos)
+            }
+        }
+        root.addView(swapBtn)
+        root.addView(spacer(12))
+
+        root.addView(sectionLabel("Translate To (Target)"))
+        toSpinner = Spinner(this).apply {
+            background = cardDrawable("#1E293B")
             setPadding(20, 20, 20, 20)
         }
 
-        toSpinner.adapter = adapter
+        toSpinner.adapter = langAdapter
         val defaultTarget = if (languages.size > 1) 1 else 0
         val savedTargetIndex = prefs.getInt("target_lang_index", defaultTarget).coerceIn(0, languages.lastIndex)
         toSpinner.setSelection(savedTargetIndex)
@@ -385,20 +415,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(toSpinner)
-        root.addView(spacer(24))
+        root.addView(spacer(22))
 
-        root.addView(sectionLabel("Quick Text / Copy & Read Aloud Test"))
+        root.addView(sectionLabel("Quick Text / Copy & Speak"))
         val sampleInput = EditText(this).apply {
-            hint = "Paste or type text to copy or speak..."
-            setHintTextColor(Color.parseColor("#64748B"))
+            hint = "Paste or type text here..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = cardDrawable("#1E293B")
             setPadding(24, 24, 24, 24)
             minLines = 3
         }
 
         root.addView(sampleInput)
-        root.addView(spacer(16))
+        root.addView(spacer(14))
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -406,54 +436,59 @@ class MainActivity : AppCompatActivity() {
         }
 
         val copyBtn = Button(this).apply {
-            text = "Copy Text"
+            text = "Copy"
+            textSize = 12f
             setBackgroundColor(Color.parseColor("#2563EB"))
             setTextColor(Color.WHITE)
-        }
-        copyBtn.setOnClickListener {
-            val textToCopy = sampleInput.text.toString()
-            if (textToCopy.isNotBlank()) {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("TranslatedText", textToCopy))
-                Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Enter text first", Toast.LENGTH_SHORT).show()
+            setOnClickListener {
+                val textToCopy = sampleInput.text.toString()
+                if (textToCopy.isNotBlank()) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("TranslatedText", textToCopy))
+                    Toast.makeText(this@MainActivity, "Copied", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "আগে লেখা লিখুন বা পেস্ট করুন", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
         val speakBtn = Button(this).apply {
             text = "Speak"
+            textSize = 12f
             setBackgroundColor(Color.parseColor("#059669"))
             setTextColor(Color.WHITE)
-        }
-        speakBtn.setOnClickListener {
-            val textToSpeak = sampleInput.text.toString()
-            if (textToSpeak.isNotBlank()) {
-                val targetLang = languages[toSpinner.selectedItemPosition]
-                TtsHelper.speak(this, textToSpeak, targetLang.code)
-            } else {
-                Toast.makeText(this, "Enter text first", Toast.LENGTH_SHORT).show()
+            setOnClickListener {
+                val textToSpeak = sampleInput.text.toString()
+                if (textToSpeak.isNotBlank()) {
+                    val targetLang = languages[toSpinner.selectedItemPosition]
+                    TtsHelper.speak(this@MainActivity, textToSpeak, targetLang.code)
+                } else {
+                    Toast.makeText(this@MainActivity, "আগে লেখা লিখুন বা পেস্ট করুন", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
         val stopBtn = Button(this).apply {
             text = "Stop"
+            textSize = 12f
             setBackgroundColor(Color.parseColor("#DC2626"))
             setTextColor(Color.WHITE)
-        }
-        stopBtn.setOnClickListener {
-            TtsHelper.stop()
+            setOnClickListener {
+                TtsHelper.stop()
+            }
         }
 
         actionRow.addView(
             copyBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { rightMargin = 10 }
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 10
+            }
         )
         actionRow.addView(
             speakBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { rightMargin = 10 }
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 10
+            }
         )
         actionRow.addView(
             stopBtn,
@@ -461,29 +496,27 @@ class MainActivity : AppCompatActivity() {
         )
 
         root.addView(actionRow)
-        root.addView(spacer(24))
+        root.addView(spacer(22))
 
+        root.addView(sectionLabel("Required Permissions"))
         val overlayBtn = Button(this).apply {
-            text = "1. Overlay Permission"
-            setBackgroundColor(Color.parseColor("#334155"))
+            text = "1. Overlay Permission (Display over other apps)"
+            textSize = 13f
+            setBackgroundColor(Color.parseColor("#1E3A8A"))
             setTextColor(Color.WHITE)
-        }
-        overlayBtn.setOnClickListener {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-            )
+            setOnClickListener {
+                openOverlayPermissionScreen()
+            }
         }
 
         val accessBtn = Button(this).apply {
-            text = "2. Accessibility Service"
-            setBackgroundColor(Color.parseColor("#334155"))
+            text = "2. Accessibility Service (Screen Text)"
+            textSize = 13f
+            setBackgroundColor(Color.parseColor("#1E3A8A"))
             setTextColor(Color.WHITE)
-        }
-        accessBtn.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
         }
 
         root.addView(overlayBtn)
@@ -492,18 +525,78 @@ class MainActivity : AppCompatActivity() {
 
         scrollView.addView(root)
         setContentView(scrollView)
+
+        promptPermissionsIfNeeded()
     }
 
-    private fun sectionLabel(text: String): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 14f
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor("#CBD5E1"))
-        setPadding(0, 0, 0, 8)
+    override fun onResume() {
+        super.onResume()
+        if (hasOverlayPermission() && prefs.getBoolean("master_enabled", false)) {
+            masterSwitch.isChecked = true
+            startBubbleService()
+        }
     }
 
-    private fun spacer(heightDp: Int): View = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightDp)
+    private fun hasOverlayPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(this)
+        } else {
+            true
+        }
+    }
+
+    private fun openOverlayPermissionScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+    }
+
+    private fun promptPermissionsIfNeeded() {
+        if (permissionDialogShown) return
+        if (!hasOverlayPermission()) {
+            permissionDialogShown = true
+            AlertDialog.Builder(this)
+                .setTitle("অনুমতি প্রয়োজন")
+                .setMessage("অন্য অ্যাপের ওপর ফ্লোটিং অনুবাদ বল দেখাতে Overlay পারমিশন এবং স্ক্রিনের লেখা ধরতে Accessibility সার্ভিস চালু করুন।")
+                .setPositiveButton("Overlay চালু করুন") { _, _ ->
+                    openOverlayPermissionScreen()
+                }
+                .setNeutralButton("Accessibility") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNegativeButton("পরে করবো", null)
+                .show()
+        }
+    }
+
+    private fun cardDrawable(hexColor: String): GradientDrawable {
+        return GradientDrawable().apply {
+            cornerRadius = 18f
+            setColor(Color.parseColor(hexColor))
+        }
+    }
+
+    private fun sectionLabel(text: String): TextView {
+        return TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(0, 0, 0, 8)
+        }
+    }
+
+    private fun spacer(heightDp: Int): View {
+        return View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                heightDp
+            )
+        }
     }
 
     private fun startBubbleService() {
