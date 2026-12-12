@@ -43,21 +43,22 @@ object OcrHelper {
         onTranslated: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        val src = mapToMlKitLanguage(sourceCode)
-        val tgt = mapToMlKitLanguage(targetCode)
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            onTranslated(text)
+            return
+        }
+
+        val src = mapToMLKitLanguage(sourceCode)
+        val tgt = mapToMLKitLanguage(targetCode)
 
         if (src == null || tgt == null) {
             onError("Language model not supported locally")
             return
         }
 
-        if (text.isBlank()) {
-            onTranslated(text)
-            return
-        }
-
         if (src == tgt) {
-            onTranslated(text)
+            onTranslated(cleanText)
             return
         }
 
@@ -71,9 +72,9 @@ object OcrHelper {
 
         translator.downloadModelIfNeeded(conditions)
             .addOnSuccessListener {
-                translator.translate(text)
+                translator.translate(cleanText)
                     .addOnSuccessListener { translated ->
-                        onTranslated(translated)
+                        onTranslated(translated.trim().ifEmpty { cleanText })
                         translator.close()
                     }
                     .addOnFailureListener { e ->
@@ -87,7 +88,7 @@ object OcrHelper {
             }
     }
 
-    private fun mapToMlKitLanguage(code: String): String? {
+    private fun mapToMLKitLanguage(code: String): String? {
         val clean = code.trim()
         if (clean.isEmpty()) return null
 
@@ -109,7 +110,7 @@ object OcrHelper {
             "id", "ind" -> TranslateLanguage.INDONESIAN
             "th", "tha" -> TranslateLanguage.THAI
             "tr", "tur" -> TranslateLanguage.TURKISH
-            else -> TranslateLanguage.fromLanguageTag(base) ?: TranslateLanguage.fromLanguageTag(clean)
+            else -> TranslateLanguage.fromLanguageTag(base)
         }
     }
 }
