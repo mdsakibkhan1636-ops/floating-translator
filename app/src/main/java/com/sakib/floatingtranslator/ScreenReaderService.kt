@@ -19,7 +19,7 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Event received; node extraction runs on demand at drop point
+        // On-demand extraction at drop coordinates only
     }
 
     fun extractTextAtPoint(x: Int, y: Int): String {
@@ -34,14 +34,17 @@ class ScreenReaderService : AccessibilityService() {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
 
-                val nodeText = node.text?.toString()?.trim()
+                val rawText = node.text?.toString()?.trim()
                     ?: node.contentDescription?.toString()?.trim()
 
-                if (!nodeText.isNullOrEmpty() && !bounds.isEmpty() && bounds.contains(x, y)) {
-                    val area = bounds.width() * bounds.height()
-                    if (area in 1 until smallestArea) {
-                        smallestArea = area
-                        bestMatch = nodeText
+                if (!rawText.isNullOrEmpty() && !bounds.isEmpty() && bounds.contains(x, y)) {
+                    // Ignore pure status-bar / clock / battery area at very top
+                    if (bounds.top >= 64) {
+                        val area = bounds.width() * bounds.height()
+                        if (area in 1 until smallestArea) {
+                            smallestArea = area
+                            bestMatch = rawText
+                        }
                     }
                 }
 
@@ -53,47 +56,10 @@ class ScreenReaderService : AccessibilityService() {
             }
 
             searchNode(rootNode)
-            bestMatch ?: findNearestText(rootNode, x, y) ?: ""
+            bestMatch ?: ""
         } finally {
             rootNode.recycle()
         }
-    }
-
-    private fun findNearestText(rootNode: AccessibilityNodeInfo, x: Int, y: Int): String? {
-        var nearestText: String? = null
-        var minDistanceSq = Long.MAX_VALUE
-
-        fun scan(node: AccessibilityNodeInfo?) {
-            if (node == null) return
-
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-
-            val nodeText = node.text?.toString()?.trim()
-                ?: node.contentDescription?.toString()?.trim()
-
-            if (!nodeText.isNullOrEmpty() && !bounds.isEmpty()) {
-                val centerX = bounds.centerX()
-                val centerY = bounds.centerY()
-                val dx = (centerX - x).toLong()
-                val dy = (centerY - y).toLong()
-                val distSq = dx * dx + dy * dy
-
-                if (distSq < minDistanceSq) {
-                    minDistanceSq = distSq
-                    nearestText = nodeText
-                }
-            }
-
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i)
-                scan(child)
-                child?.recycle()
-            }
-        }
-
-        scan(rootNode)
-        return nearestText
     }
 
     override fun onInterrupt() {
